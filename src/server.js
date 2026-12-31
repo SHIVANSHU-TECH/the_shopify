@@ -6,10 +6,10 @@ const app = express();
 const port = Number(process.env.PORT || 3000);
 const recentRequests = new Map();
 const limit = Number(process.env.MAX_REQUESTS_PER_HOUR || 40);
-const whatsapp = process.env.WHATSAPP_NUMBER || '+91 9810127038';
-const whatsappDigits = whatsapp.replace(/\D/g, '');
-const whatsappLink = `https://wa.me/${whatsappDigits}`;
-const escalateCopy = `I don’t have enough approved information to answer that confidently. Please connect with us on WhatsApp at ${whatsapp} for resolving your queries. ${whatsappLink}`;
+const store = process.env.STORE_NAME?.trim() || 'Aviva';
+const support = process.env.SUPPORT_EMAIL?.trim() || (store === 'Aviva' ? 'support@avivabeauty.in' : '');
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(support)) throw new Error('Set SUPPORT_EMAIL for this shop');
+const escalateCopy = `I don't have enough approved information to answer confidently. Please email ${support}.`;
 
 app.use(express.json({ limit: '16kb' }));
 app.use((req, res, next) => {
@@ -36,6 +36,12 @@ function proxyIsValid(query) {
 
 function rateLimit(key) {
   const now = Date.now();
+  if (recentRequests.size >= 5000) {
+    for (const [id, times] of recentRequests) {
+      if (times[times.length - 1] <= now - 3600000) recentRequests.delete(id);
+    }
+    if (recentRequests.size >= 5000 && !recentRequests.has(key)) return false;
+  }
   const windowStart = now - 60 * 60 * 1000;
   const hits = (recentRequests.get(key) || []).filter((hit) => hit > windowStart);
   if (hits.length >= limit) return false;
@@ -50,7 +56,7 @@ function safeText(value, max = 1000) {
 
 function safetyReply(message) {
   return /(pregnan|medical condition|adverse reaction|rash|burning|swelling|diagnos|treat|cure)/i.test(message)
-    ? `I can share approved product information, but I can’t diagnose or treat a skin concern. If you are pregnant, have a medical condition, or are experiencing an adverse reaction, please stop use as appropriate and consult a qualified dermatologist. For store support, WhatsApp us at ${whatsapp}.`
+    ? `I can share approved product information, but I can’t diagnose or treat a skin concern. If you are pregnant, have a medical condition, or are experiencing an adverse reaction, please stop use as appropriate and consult a qualified dermatologist. For store support, email ${support}.`
     : null;
 }
 
@@ -61,11 +67,11 @@ function shouldEscalate(answer, sources) {
 }
 
 function policyPrompt(sources) {
-  return `You are Aviva Concierge for a luxury Indian skincare brand. Answer only from the APPROVED SOURCES below.
+  return `You are the shopping assistant for ${store}. Answer only from the APPROVED SOURCES below.
 Rules:
 - Never invent ingredient claims, prices, stock, delivery times, medical advice, or order status.
 - Be concise, warm, and luxury-editorial in tone.
-- If sources do not answer the question, reply exactly that you cannot answer confidently and tell the customer to connect on WhatsApp at ${whatsapp} for resolving their queries.
+- If sources do not answer the question, reply exactly that you cannot answer confidently and tell the customer to email ${support}.
 - Do not diagnose, treat, cure, or promise results.
 - Prefer product and ritual guidance grounded in the sources.
 
@@ -77,7 +83,7 @@ app.get('/health', (_req, res) => res.json({ ok: true, provider: 'groq' }));
 
 app.post(['/chat', '/apps/aviva-concierge/chat'], async (req, res) => {
   if (process.env.SHOPIFY_API_SECRET && !proxyIsValid(req.query)) {
-    return res.status(401).json({ error: 'Invalid storefront proxy signature.', escalate: true, fallbackWhatsapp: true });
+    return res.status(401).json({ error: 'Invalid storefront proxy signature.', escalate: true, fallbackWhatsapp: false, supportEmail: support });
   }
 
   const message = safeText(req.body?.message);
@@ -101,12 +107,13 @@ app.post(['/chat', '/apps/aviva-concierge/chat'], async (req, res) => {
       productUrl: safeText(pageContext.productUrl, 240)
     });
 
-    if (!process.env.GROQ_API_KEY) {
-      return res.json({ answer: escalateCopy, escalate: true, fallbackWhatsapp: true, sources: [] });
+    if (!sources.length || !process.env.GROQ_API_KEY) {
+      return res.json({ answer: escalateCopy, escalate: true, fallbackWhatsapp: false, supportEmail: support, sources: [] });
     }
 
     const groq = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
+      signal: AbortSignal.timeout(12000),
       headers: {
         Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
         'Content-Type': 'application/json'
@@ -123,9 +130,8 @@ app.post(['/chat', '/apps/aviva-concierge/chat'], async (req, res) => {
     });
 
     if (!groq.ok) {
-      const errText = await groq.text();
-      console.error('Groq error', groq.status, errText);
-      return res.status(503).json({ answer: escalateCopy, escalate: true, fallbackWhatsapp: true });
+      console.error('Groq error', groq.status);
+      return res.status(503).json({ answer: escalateCopy, escalate: true, fallbackWhatsapp: false, supportEmail: support });
     }
 
     const data = await groq.json();
@@ -136,13 +142,13 @@ app.post(['/chat', '/apps/aviva-concierge/chat'], async (req, res) => {
       answer: escalate ? escalateCopy : answer,
       sources: sources.map(({ title, url }) => ({ title, url })),
       escalate,
-      fallbackWhatsapp: escalate,
+      fallbackWhatsapp: false, supportEmail: support,
       conversationId: data.id || null
     });
   } catch (error) {
     console.error(error.message);
-    res.status(503).json({ answer: escalateCopy, escalate: true, fallbackWhatsapp: true });
+    res.status(503).json({ answer: escalateCopy, escalate: true, fallbackWhatsapp: false, supportEmail: support });
   }
 });
 
-app.listen(port, () => console.log(`Aviva Groq Concierge listening on ${port}`));
+app.listen(port, () => console.log(`Store concierge listening on ${port}`));

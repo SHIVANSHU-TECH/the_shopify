@@ -7,7 +7,7 @@ Server-side chat API for the Aviva Shopify theme. The theme chatbot (bottom-righ
 1. Create a free key at [console.groq.com](https://console.groq.com/).
 2. `cd grok-concierge` (folder name kept for compatibility)
 3. `npm install`
-4. Copy `.env.example` → `.env` and set `GROQ_API_KEY` and `WHATSAPP_NUMBER=+91 9810127038`
+4. Set `GROQ_API_KEY` and point `SUPPORT_EMAIL` to the store inbox.
 5. `npm start` (local) or deploy to Railway / Render / Fly / any Node host with HTTPS
 6. In Shopify Admin → Online Store → Themes → Customize → Theme settings → **Aviva Concierge (Groq)**, paste your public HTTPS URL (no trailing slash), e.g. `https://aviva-concierge.onrender.com`
 
@@ -18,8 +18,8 @@ The theme posts to `{endpoint}/chat`.
 ## Behaviour
 
 - Answers from `src/faq.json` plus optional live Shopify products (`SHOPIFY_*` env vars).
-- If it cannot answer, or Groq/API fails, it tells the customer to connect on WhatsApp at **+91 9810127038**.
-- Refuses medical diagnosis; redirects pregnancy / adverse reaction queries to a dermatologist + WhatsApp.
+- Unanswered questions return the configured support email. Do not enable a phone fallback in the storefront widget.
+- Deploy one instance per merchant. Set STORE_NAME, SUPPORT_EMAIL, ALLOWED_ORIGIN and STORE_FAQ_JSON (an array of objects with title, content and url). Custom stores start with no bundled FAQ. Only approved FAQs and Shopify catalog data ground replies.
 
 ## Optional Shopify app proxy
 
